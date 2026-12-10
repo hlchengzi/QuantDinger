@@ -556,14 +556,21 @@ def save_indicator():
                     or request.headers.get('Accept-Language', '').split(',')[0].strip()
                     or 'en-US'
                 )
+                from app.services.ai_model_selection import requested_channel_id, requested_model
                 from app.tasks.indicator_translation import translate_indicator_metadata
 
+                extra_kwargs = {}
+                if requested_model():
+                    extra_kwargs["model"] = requested_model()
+                if requested_channel_id():
+                    extra_kwargs["channel_id"] = requested_channel_id()
                 translate_indicator_metadata.delay(
                     indicator_id,
                     user_id,
                     name,
                     description,
                     ui_lang,
+                    **extra_kwargs,
                 )
             except Exception as _e:
                 logger.warning(f"save_indicator: i18n translation enqueue skipped: {_e}")

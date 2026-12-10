@@ -74,25 +74,38 @@ def run_async_analysis_task(
     user_id: int,
     inflight_key: str,
     research_mode: str = "research",
+    channel_id: str | None = None,
+    reasoning_choice: str | None = None,
 ) -> None:
     """Execute analysis in a background worker and finalize pending history."""
     try:
+        from contextlib import nullcontext
         from app.services.analysis_memory import get_analysis_memory
         from app.services.fast_analysis import get_fast_analysis_service
+        from app.services.copilot_agent.model_context import model_context
 
         service = get_fast_analysis_service()
         memory = get_analysis_memory()
         from app.services.ai_token_meter import billing_actor
-        with billing_actor(user_id, "fast_analysis", f"fast-analysis:{task_memory_id}"):
-            result = service.analyze(
-                market=market,
-                symbol=symbol,
-                language=language,
-                model=model,
-                timeframe=timeframe,
-                user_id=user_id,
-                research_mode=research_mode,
-            )
+        routing_ctx = nullcontext()
+        if model or channel_id:
+            try:
+                routing_ctx = model_context(model or None, channel_id or None, reasoning_choice or None)
+            except Exception:
+                routing_ctx = nullcontext()
+        with routing_ctx:
+            from app.services.ai_model_selection import requested_model
+            resolved_model = requested_model() or model
+            with billing_actor(user_id, "fast_analysis", f"fast-analysis:{task_memory_id}"):
+                result = service.analyze(
+                    market=market,
+                    symbol=symbol,
+                    language=language,
+                    model=resolved_model,
+                    timeframe=timeframe,
+                    user_id=user_id,
+                    research_mode=research_mode,
+                )
         memory.finalize_pending_task(task_memory_id, result)
 
         auto_memory_id = result.get("memory_id")

@@ -2163,6 +2163,8 @@ class TradingExecutor:
         leverage = float(values.get("leverage") or 1)
         trading_config = _json_object(values.get("trading_config"))
         ai_decision_filter = bool(trading_config.get("ai_decision_filter"))
+        ai_decision_model = str(trading_config.get("ai_decision_model") or "").strip()
+        ai_decision_channel_id = str(trading_config.get("ai_decision_channel_id") or "").strip()
         nominal_capacity = strategy_equity * max(1.0, leverage)
         entry_pct = ((quantity * reference_price) / nominal_capacity * 100.0) if nominal_capacity > 0 else 0.0
         from app.services.pending_orders.order_budget import strategy_order_budget_snapshot
@@ -2223,6 +2225,8 @@ class TradingExecutor:
             protection=dict(values.get("protection") or {}),
             client_order_id=str(values.get("client_order_id") or ""),
             ai_decision_filter=ai_decision_filter,
+            ai_decision_model=ai_decision_model,
+            ai_decision_channel_id=ai_decision_channel_id,
             strategy_type=str(trading_config.get("bot_type") or ""),
             decision_context=(
                 build_strategy_decision_context(

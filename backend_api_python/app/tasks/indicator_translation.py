@@ -21,15 +21,26 @@ def translate_indicator_metadata(
     name: str,
     description: str,
     source_language: str | None = None,
+    model: str | None = None,
+    channel_id: str | None = None,
 ) -> None:
+    from contextlib import nullcontext
+    from app.services.copilot_agent.model_context import model_context
     from app.services.indicator_translator import translate_indicator
     from app.utils.db import get_db_connection
 
-    name_i18n, description_i18n, resolved_language = translate_indicator(
-        name=name,
-        description=description,
-        source_language=source_language,
-    )
+    routing_ctx = nullcontext()
+    if model or channel_id:
+        try:
+            routing_ctx = model_context(model or None, channel_id or None)
+        except Exception:
+            routing_ctx = nullcontext()
+    with routing_ctx:
+        name_i18n, description_i18n, resolved_language = translate_indicator(
+            name=name,
+            description=description,
+            source_language=source_language,
+        )
 
     with get_db_connection() as db:
         cur = db.cursor()

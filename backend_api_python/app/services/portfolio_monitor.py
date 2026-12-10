@@ -320,7 +320,13 @@ def _get_positions_for_monitor(position_ids: List[int] = None, user_id: int = No
 MAX_PARALLEL_ANALYSIS = 5
 
 
-def _analyze_single_position(pos: Dict[str, Any], language: str, user_id: int = None) -> Dict[str, Any]:
+def _analyze_single_position(
+    pos: Dict[str, Any],
+    language: str,
+    user_id: int = None,
+    model: str | None = None,
+    channel_id: str | None = None,
+) -> Dict[str, Any]:
     """Analyze a single position (designed to run inside a thread pool)."""
     market = pos.get('market')
     symbol = pos.get('symbol')
@@ -331,12 +337,25 @@ def _analyze_single_position(pos: Dict[str, Any], language: str, user_id: int = 
         return {'market': market, 'symbol': symbol, 'name': name, 'error': 'missing market/symbol'}
 
     try:
+        from contextlib import nullcontext
+        from app.services.copilot_agent.model_context import model_context
+        from app.services.ai_model_selection import requested_model
+
         logger.info(f"Running fast AI analysis for {market}:{symbol} (user={user_id})")
         service = get_fast_analysis_service()
-        analysis_result = service.analyze(
-            market=market, symbol=symbol, language=language, timeframe='1D',
-            user_id=user_id,
-        )
+        routing_ctx = nullcontext()
+        if model or channel_id:
+            try:
+                routing_ctx = model_context(model or None, channel_id or None)
+            except Exception:
+                routing_ctx = nullcontext()
+        with routing_ctx:
+            resolved_model = requested_model() or model
+            analysis_result = service.analyze(
+                market=market, symbol=symbol, language=language, timeframe='1D',
+                model=resolved_model,
+                user_id=user_id,
+            )
 
         detailed = analysis_result.get('detailed_analysis', {})
         trading_plan = analysis_result.get('trading_plan', {})
@@ -386,6 +405,8 @@ def _run_ai_analysis(positions: List[Dict[str, Any]], config: Dict[str, Any], us
     try:
         language = config.get('language', 'en-US')
         custom_prompt = config.get('prompt', '')
+        monitor_model = (config.get('model') or '').strip() or None
+        monitor_channel_id = (config.get('channel_id') or config.get('channelId') or '').strip() or None
 
         # Deduplicate by (market, symbol) to avoid repeated LLM calls.
         unique_map: Dict[str, int] = {}          # "market|symbol" -> index in unique_positions
@@ -403,7 +424,9 @@ def _run_ai_analysis(positions: List[Dict[str, Any]], config: Dict[str, Any], us
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
             future_to_idx = {
-                executor.submit(_analyze_single_position, pos, language, user_id): idx
+                executor.submit(
+                    _analyze_single_position, pos, language, user_id, monitor_model, monitor_channel_id
+                ): idx
                 for idx, pos in enumerate(unique_positions)
             }
             for future in as_completed(future_to_idx):
@@ -1509,6 +1532,8 @@ def run_single_monitor(
 
         language = config.get('language', 'en-US')
         custom_prompt = config.get('prompt', '')
+        monitor_model = (config.get('model') or '').strip() or None
+        monitor_channel_id = (config.get('channel_id') or config.get('channelId') or '').strip() or None
         position_analyses = result.get('position_analyses', [])
         deduped_positions = result.get('positions', positions)
 

@@ -110,8 +110,15 @@ def preflight_strategy_evolution():
 @login_required
 def run_strategy_evolution():
     try:
+        from app.services.ai_model_selection import requested_channel_id, requested_model, requested_reasoning
         payload = request.get_json(silent=True) or {}
         job_payload = {**payload, "__userId": int(g.user_id)}
+        if requested_model():
+            job_payload["model"] = requested_model()
+        if requested_channel_id():
+            job_payload["channelId"] = requested_channel_id()
+        if requested_reasoning():
+            job_payload["reasoningChoice"] = requested_reasoning()
         receipt = agent_jobs.submit_job(
             user_id=int(g.user_id),
             agent_token_id=None,
@@ -204,7 +211,7 @@ def _public_job(row, *, include_result: bool = True):
         request_payload = {
             key: value
             for key, value in request_payload.items()
-            if key in {"sourceId", "startDate", "endDate", "initialCapital", "commission", "slippage", "parameterSpace", "config", "goal", "locale"}
+            if key in {"sourceId", "startDate", "endDate", "initialCapital", "commission", "slippage", "parameterSpace", "config", "goal", "locale", "model", "channelId", "reasoningChoice"}
         }
     else:
         request_payload = None

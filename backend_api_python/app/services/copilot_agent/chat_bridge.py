@@ -33,7 +33,7 @@ def publish(cur, state):
                 (state['request']['session_id'], state['user_id']))
 
 
-def start(user_id, session_id, user_message_id, goal, language, model=None, reasoning=None):
+def start(user_id, session_id, user_message_id, goal, language, model=None, reasoning=None, channel_id=None):
     import os
     from app.services.copilot_agent.service import dispatch
     from app.services.ai_token_meter import current_receipt
@@ -41,7 +41,7 @@ def start(user_id, session_id, user_message_id, goal, language, model=None, reas
         raise ValueError('researchTask.workerRequired')
     if not isinstance(goal, str) or not 0 < len(goal) <= 4000:
         raise ValueError('researchTask.invalid')
-    chosen = resolve(model, reasoning=reasoning)
+    chosen = resolve(model, channel_id=channel_id, reasoning=reasoning)
     with get_db_connection() as db:
         cur = db.cursor()
         if not get_session(cur, user_id, session_id):

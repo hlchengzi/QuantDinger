@@ -181,6 +181,18 @@ def runtime_catalog():
     return load_catalog()
 
 
+def enabled_channels(config=None):
+    data = config if config is not None else load_catalog()
+    channels = [c for c in data.get('channels', []) if isinstance(c, dict) and c.get('enabled')]
+    primary = next((c for c in channels if c.get('id') == data.get('selected_channel')), None)
+    if not primary:
+        primary = next(
+            (c for c in channels if any(m.get('enabled') and m.get('usage_verified') for m in c.get('models', []))),
+            channels[0] if channels else None,
+        )
+    return data, channels, primary
+
+
 def selected_channel():
     from app.services.copilot_agent.model_context import selection
     if selection():
@@ -196,14 +208,26 @@ def selected_channel():
         config = g.ai_meter_catalog
     else:
         config = load_catalog()
-    return next((c for c in config['channels'] if c['id'] == config['selected_channel'] and c.get('enabled')), None)
+    _, _, primary = enabled_channels(config)
+    return primary
 
 
 def user_pricing(user_id):
     config = runtime_catalog()
     if not config:
         return {'unit': 'million_tokens', 'mode': 'disabled'}
-    channel = next((c for c in config['channels'] if c['id'] == config['selected_channel'] and c.get('enabled')), {})
+    _, channels, primary = enabled_channels(config)
+    primary = primary or {}
+    models = []
+    for channel in channels:
+        cid = channel.get('id')
+        for m in channel.get('models', []):
+            if m.get('enabled'):
+                item = {'id': m['id'], 'rates': m['rates']}
+                if cid:
+                    item['channel_id'] = cid
+                models.append(item)
     return {'unit': 'million_tokens', 'mode': 'enforced', 'budget': config['run_budget'],
-            'revision': config['revision'], 'channel': channel.get('id'),
-            'models': [{'id': m['id'], 'rates': m['rates']} for m in channel.get('models', []) if m.get('enabled')]}
+            'revision': config['revision'], 'channel': primary.get('id'),
+            'channels': [c.get('id') for c in channels if c.get('id')],
+            'models': models}

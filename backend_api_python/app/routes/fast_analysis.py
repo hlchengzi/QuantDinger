@@ -93,8 +93,11 @@ def analyze():
         exchange_id = (data.get('exchange_id') or data.get('exchangeId') or '').strip().lower()
         market_type = (data.get('market_type') or data.get('marketType') or 'spot').strip().lower()
         instrument_id = (data.get('instrument_id') or data.get('instrumentId') or '').strip()
+        from app.services.ai_model_selection import requested_channel_id, requested_model, requested_reasoning
         language = data.get('language', 'en-US')
-        model = data.get('model')
+        model = requested_model() or data.get('model')
+        channel_id = requested_channel_id() or (data.get('channel_id') or data.get('channelId') or '')
+        reasoning_choice = requested_reasoning() or data.get('reasoning_choice')
         timeframe = data.get('timeframe', '1D')
         research_mode = str(data.get('research_mode') or 'research').strip().lower()
         async_submit = bool(data.get('async_submit', False))
@@ -157,6 +160,7 @@ def analyze():
             start_async_analysis_task(
                 int(pending_id), market, symbol, language, model, timeframe,
                 int(user_id), inflight_key, research_mode,
+                channel_id=channel_id, reasoning_choice=reasoning_choice,
             )
             # worker owns inflight release
             inflight_key = None

@@ -108,6 +108,8 @@ class AIDecisionRequest:
     strategy_run_id: int = 0
     order_intent_id: int = 0
     strategy_type: str = ""
+    ai_model: str = ""
+    ai_channel_id: str = ""
     context: dict[str, Any] = field(default_factory=dict)
 
 
@@ -134,9 +136,18 @@ class AIDecisionFilter:
     """Evaluate entry orders with Jev first and an LLM fallback."""
 
     def evaluate(self, request: AIDecisionRequest, *, enabled: bool) -> AIDecisionResult:
+        from contextlib import nullcontext
         from app.services.ai_token_meter import billing_actor
-        with billing_actor(request.user_id, 'ai_decision_filter'):
-            return self._evaluate(request, enabled=enabled)
+        from app.services.copilot_agent.model_context import model_context
+        routing_ctx = nullcontext()
+        if request.ai_model or request.ai_channel_id:
+            try:
+                routing_ctx = model_context(request.ai_model or None, request.ai_channel_id or None)
+            except Exception:
+                routing_ctx = nullcontext()
+        with routing_ctx:
+            with billing_actor(request.user_id, 'ai_decision_filter'):
+                return self._evaluate(request, enabled=enabled)
 
     def _evaluate(self, request: AIDecisionRequest, *, enabled: bool) -> AIDecisionResult:
         decision_id = str(uuid.uuid4())

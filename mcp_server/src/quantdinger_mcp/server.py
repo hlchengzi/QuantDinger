@@ -1093,19 +1093,27 @@ def estimate_evolution(source_id: int, start_date: str, end_date: str, parameter
 def submit_evolution(source_id: int, start_date: str, end_date: str, parameter_space: list[dict],
                      idempotency_key: str, config: dict | None = None, source_hash: str = "",
                      initial_capital: float = 10000, commission: float = 0.0005, slippage: float = 0.0005,
-                     goal: str = "", locale: str = "en-US", allow_ai_billing: bool = False) -> Any:
+                     goal: str = "", locale: str = "en-US", allow_ai_billing: bool = False,
+                     model: str = "", channel_id: str = "", reasoning_choice: str = "") -> Any:
     """Queue bounded strategy evolution using the web engine. Default: TPE, full selected period.
 
     Estimate first. AI method requires explicit allow_ai_billing after the user authorizes metered
     AI usage; random/grid/TPE do not invoke AI or charge evolution credits. The source is hash-bound.
     Poll/cancel through jobs. This never saves candidate parameters or starts trading automatically.
     """
-    return _post("/api/agent/v1/research/evolution", json={
+    body: dict[str, Any] = {
         "sourceId": source_id, "sourceHash": source_hash, "startDate": start_date, "endDate": end_date,
         "parameterSpace": parameter_space, "config": assert_json_dict("config", config),
         "initialCapital": initial_capital, "commission": commission, "slippage": slippage,
         "goal": goal, "locale": locale, "allowAiBilling": allow_ai_billing,
-    }, headers=_idempotency_headers(idempotency_key))
+    }
+    if model:
+        body["model"] = model
+    if channel_id:
+        body["channelId"] = channel_id
+    if reasoning_choice:
+        body["reasoningChoice"] = reasoning_choice
+    return _post("/api/agent/v1/research/evolution", json=body, headers=_idempotency_headers(idempotency_key))
 
 
 @_tool

@@ -414,6 +414,12 @@ def add_monitor():
         notification_config = data.get('notification_config') or {}
         is_active = bool(data.get('is_active', True))
 
+        from app.services.ai_model_selection import requested_channel_id, requested_model
+        if requested_model():
+            config['model'] = requested_model()
+        if requested_channel_id():
+            config['channel_id'] = requested_channel_id()
+
         if not config.get('language'):
             request_language = (
                 request.headers.get('X-App-Lang')
@@ -501,7 +507,12 @@ def update_monitor(monitor_id):
         
         next_run_interval = None  # Will store interval for special handling
         if 'config' in data:
-            config = data.get('config') or {}
+            from app.services.ai_model_selection import requested_channel_id, requested_model
+            config = dict(data.get('config') or {})
+            if requested_model():
+                config['model'] = requested_model()
+            if requested_channel_id():
+                config['channel_id'] = requested_channel_id()
             updates.append('config = ?')
             params.append(json.dumps(config if isinstance(config, dict) else {}, ensure_ascii=False))
             

@@ -341,7 +341,7 @@ class StrategyV2DeploymentService:
             "position_side": position_side,
             "instrument_products": instrument_products,
             "quote_currency": quote_currency,
-            "ai_decision_filter": bool(payload.get("aiDecisionFilter")),
+            **self._resolve_ai_decision_config(payload),
         })
         market_category = manifest.markets[0] if len(manifest.markets) == 1 else "Mixed"
         exchange_config = {"credential_id": credential_id, "exchange_id": exchange_id} if credential_id else {}
@@ -701,6 +701,25 @@ class StrategyV2DeploymentService:
             and str(item.get("market_type") or "").lower() == "swap"
             for item in instruments
         )
+
+    @staticmethod
+    def _resolve_ai_decision_config(payload: dict[str, Any]) -> dict[str, Any]:
+        from app.services.ai_model_selection import parse_model_selection
+        enabled = bool(payload.get("aiDecisionFilter"))
+        raw_model = payload.get("aiDecisionModel") or payload.get("ai_decision_model") or ""
+        raw_channel = payload.get("aiDecisionChannelId") or payload.get("ai_decision_channel_id") or ""
+        if not enabled or (not raw_model and not raw_channel):
+            return {
+                "ai_decision_filter": enabled,
+                "ai_decision_model": "",
+                "ai_decision_channel_id": "",
+            }
+        channel_id, model_id = parse_model_selection(str(raw_model), str(raw_channel) or None)
+        return {
+            "ai_decision_filter": True,
+            "ai_decision_model": model_id,
+            "ai_decision_channel_id": channel_id or "",
+        }
 
 
 _service: StrategyV2DeploymentService | None = None

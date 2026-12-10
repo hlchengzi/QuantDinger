@@ -26,18 +26,10 @@ billing_blp = Blueprint("billing", __name__)
 @billing_blp.route('/ai-models', methods=['GET'])
 @login_required
 def personal_ai_models():
-    from app.services.ai_model_selection import available_models
-    from app.services.ai_reasoning import normalize_reasoning
-    config, channel = available_models()
-    return jsonify({'code': 1, 'msg': 'success', 'data': {
-        'default_model': channel.get('default_model', ''),
-        'billing_enabled': get_billing_service().is_billing_enabled(),
-        'revision': config['revision'],
-        'models': [{'id': m['id'], 'rates': m['rates'],
-                    'reasoning': normalize_reasoning(m.get('reasoning'), channel.get('provider'))}
-                   for m in channel.get('models', [])
-                   if m.get('enabled') and m.get('usage_verified')],
-    }})
+    from app.services.ai_model_selection import serialize_available_ai_models
+    return jsonify({'code': 1, 'msg': 'success', 'data': serialize_available_ai_models(
+        billing_enabled=get_billing_service().is_billing_enabled(),
+    )})
 
 
 @billing_blp.route('/ai-usage', methods=['GET'])

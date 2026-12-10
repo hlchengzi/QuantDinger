@@ -39,6 +39,8 @@ class LiveOrderRequest:
     sizing: dict[str, Any] | None = None
     client_order_id: str = ""
     ai_decision_filter: bool = False
+    ai_decision_model: str = ""
+    ai_decision_channel_id: str = ""
     strategy_type: str = ""
     decision_context: dict[str, Any] | None = None
     runtime_fencing_token: int = 0
@@ -265,6 +267,8 @@ class StrategyV2OrderGateway:
                     leverage=request.leverage,
                     reason=request.reason,
                     strategy_type=request.strategy_type,
+                    ai_model=request.ai_decision_model,
+                    ai_channel_id=request.ai_decision_channel_id,
                     context=dict(request.decision_context or {}),
                 ),
                 enabled=True,

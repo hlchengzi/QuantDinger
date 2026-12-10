@@ -17,7 +17,8 @@ from .backtests import _validate_request
 
 _service = StrategyEvolutionService()
 _FIELDS = {"sourceId", "sourceHash", "startDate", "endDate", "initialCapital", "commission", "slippage",
-           "leverageEnabled", "leverage", "parameterSpace", "config", "goal", "locale", "allowAiBilling"}
+           "leverageEnabled", "leverage", "parameterSpace", "config", "goal", "locale", "allowAiBilling",
+           "model", "channel_id", "channelId", "reasoning_choice", "reasoningChoice"}
 _CONFIG_FIELDS = {"method", "evaluationMode", "trials", "objective", "weights", "trainRatio", "blindRatio",
                   "embargoBars", "embargoDays", "seed", "autoPrune", "monteCarloPaths", "blockSize",
                   "costMultipliers", "topCandidates"}
@@ -110,5 +111,12 @@ def submit_evolution():
         return err
     if payload["config"]["method"] == "ai" and body.get("allowAiBilling") is not True:
         return error(400, "AI evolution requires allowAiBilling=true; actual model usage is billed")
+    from app.services.ai_model_selection import requested_channel_id, requested_model, requested_reasoning
+    if requested_model():
+        payload["model"] = requested_model()
+    if requested_channel_id():
+        payload["channelId"] = requested_channel_id()
+    if requested_reasoning():
+        payload["reasoningChoice"] = requested_reasoning()
     payload["__userId"] = current_user_id()
     return queue_research("strategy_evolution", payload, run_evolution_job)

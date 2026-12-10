@@ -34,15 +34,11 @@ def capabilities():
 @agent_v1_bp.route("/billing/ai-models", methods=["GET"])
 @agent_required(SCOPE_R)
 def ai_models():
-    from app.services.ai_model_selection import available_models
-    from app.services.ai_reasoning import normalize_reasoning
+    from app.services.ai_model_selection import serialize_available_ai_models
     from app.services.billing_service import get_billing_service
-    config, channel = available_models()
-    return envelope({"revision": config["revision"], "default_model": channel.get("default_model", ""),
-                     "billing_enabled": get_billing_service().is_billing_enabled(),
-                     "models": [{"id": m["id"], "rates": m["rates"],
-                                 "reasoning": normalize_reasoning(m.get("reasoning"), channel.get("provider"))}
-                                for m in channel.get("models", []) if m.get("enabled") and m.get("usage_verified")]})
+    return envelope(serialize_available_ai_models(
+        billing_enabled=get_billing_service().is_billing_enabled(),
+    ))
 
 
 @agent_v1_bp.route("/billing/ai-usage", methods=["GET"])

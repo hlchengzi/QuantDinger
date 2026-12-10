@@ -13,6 +13,8 @@ def signer():
 def binding(user_id, data):
     identity = {'user_id': user_id, **{key: data.get(key) for key in
                 ('session_id', 'model', 'message', 'attachments', 'language')}}
+    if data.get('channel_id') or data.get('channelId'):
+        identity['channel_id'] = data.get('channel_id') or data.get('channelId')
     return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 

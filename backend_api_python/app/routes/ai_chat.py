@@ -3962,7 +3962,11 @@ def chat_message():
         agent_plan = _get_or_classify_agent_intent(message, attachments, context, language)
         if agent_plan.get('workflow') == 'platform_agent' and not attachments:
             from app.services.copilot_agent.chat_bridge import start
-            result = start(user_id, sid, user_message_id, message, language, data.get('model'), data.get('reasoning_choice'))
+            result = start(
+                user_id, sid, user_message_id, message, language,
+                data.get('model'), data.get('reasoning_choice'),
+                channel_id=data.get('channel_id') or data.get('channelId'),
+            )
             return jsonify(code=1, msg='success', data=result)
         read_only_fallback = agent_plan.get('source') == 'routing_fallback'
         intent = str(agent_plan.get("intent") or intent)
@@ -4242,7 +4246,11 @@ def chat_message_stream():
             agent_plan = _get_or_classify_agent_intent(message, attachments, context, language)
             if agent_plan.get('workflow') == 'platform_agent' and not attachments:
                 from app.services.copilot_agent.chat_bridge import start
-                result = start(user_id, sid, user_message_id, message, language, data.get('model'), data.get('reasoning_choice'))
+                result = start(
+                    user_id, sid, user_message_id, message, language,
+                    data.get('model'), data.get('reasoning_choice'),
+                    channel_id=data.get('channel_id') or data.get('channelId'),
+                )
                 yield _sse('delta', {'text': result['reply']})
                 yield _sse('done', result)
                 return

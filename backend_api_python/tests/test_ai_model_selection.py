@@ -121,3 +121,105 @@ def test_share_model_route_match_is_narrow(app, path):
     with app.test_request_context(path, method='POST', json={'model': 'chosen'}):
         assert app.preprocess_request() is None
         assert selection.requested_model() is None
+
+
+def test_multi_channel_catalog_exposes_and_routes_simultaneous_providers(monkeypatch):
+    multi_config = {
+        'revision': 7,
+        'selected_channel': 'deepseek',
+        'channels': [
+            {
+                'id': 'deepseek',
+                'enabled': True,
+                'provider': 'deepseek',
+                'base_url': 'https://api.deepseek.com/v1',
+                'default_model': 'deepseek-chat',
+                'models': [
+                    {'id': 'deepseek-chat', 'enabled': True, 'usage_verified': True, 'rates': {'input': '0', 'output': '0'}},
+                    {'id': 'shared-model', 'enabled': True, 'usage_verified': True, 'rates': {'input': '1', 'output': '2'}},
+                ],
+            },
+            {
+                'id': 'minimax',
+                'enabled': True,
+                'provider': 'minimax',
+                'base_url': 'https://api.minimax.io/v1',
+                'default_model': 'MiniMax-M2.5',
+                'models': [
+                    {'id': 'MiniMax-M2.5', 'enabled': True, 'usage_verified': True, 'rates': {'input': '0', 'output': '0'}},
+                    {'id': 'shared-model', 'enabled': True, 'usage_verified': True, 'rates': {'input': '3', 'output': '4'}},
+                ],
+            },
+            {
+                'id': 'google',
+                'enabled': True,
+                'provider': 'google',
+                'base_url': 'https://generativelanguage.googleapis.com/v1beta',
+                'default_model': 'gemini-2.5-flash',
+                'models': [
+                    {'id': 'gemini-2.5-flash', 'enabled': True, 'usage_verified': True, 'rates': {'input': '0', 'output': '0'}},
+                ],
+            },
+            {
+                'id': 'disabled-ch',
+                'enabled': False,
+                'provider': 'openai',
+                'base_url': 'https://api.openai.com/v1',
+                'default_model': 'gpt-5.4',
+                'models': [
+                    {'id': 'gpt-5.4', 'enabled': True, 'usage_verified': True, 'rates': {'input': '0', 'output': '0'}},
+                ],
+            },
+        ],
+    }
+    monkeypatch.setattr(catalog, 'load_catalog', lambda: multi_config)
+    monkeypatch.setattr(selection, 'load_catalog', lambda: multi_config)
+    monkeypatch.setattr(llm, 'channel_key', lambda ch: f"key-{ch['id']}")
+
+    serialized = selection.serialize_available_ai_models(billing_enabled=False)
+    assert [c['id'] for c in serialized['channels']] == ['deepseek', 'minimax', 'google']
+    assert serialized['default_channel'] == 'deepseek'
+    assert serialized['default_selection'] == 'deepseek::deepseek-chat'
+    values = {m['value'] for m in serialized['models']}
+    assert {'deepseek::deepseek-chat', 'minimax::MiniMax-M2.5', 'google::gemini-2.5-flash',
+            'deepseek::shared-model', 'minimax::shared-model'} <= values
+    assert 'disabled-ch::gpt-5.4' not in values
+
+    multi_app = Flask(__name__)
+    selection.init_ai_model_selection(multi_app)
+
+    @multi_app.post('/api/ai/chat/message')
+    def chat():
+        svc = llm.LLMService()
+        return jsonify(
+            provider=svc.provider.value,
+            channel=catalog.selected_channel()['id'],
+            model=svc.get_default_model(),
+            base_url=svc.get_base_url(),
+            key=svc.get_api_key(),
+        )
+
+    client = multi_app.test_client()
+    # Qualified channel_id::model_id routes directly to MiniMax even for colliding model IDs
+    res_mm = client.post('/api/ai/chat/message', json={'model': 'minimax::shared-model'})
+    assert res_mm.status_code == 200
+    assert res_mm.json == {
+        'provider': 'minimax',
+        'channel': 'minimax',
+        'model': 'shared-model',
+        'base_url': 'https://api.minimax.io/v1',
+        'key': 'key-minimax',
+    }
+
+    # Explicit channel_id parameter also routes cleanly to Google
+    res_gg = client.post('/api/ai/chat/message', json={'model': 'gemini-2.5-flash', 'channel_id': 'google'})
+    assert res_gg.status_code == 200
+    assert res_gg.json['provider'] == 'google'
+    assert res_gg.json['channel'] == 'google'
+    assert res_gg.json['model'] == 'gemini-2.5-flash'
+
+    # Unqualified unique model resolves automatically across non-default enabled channels
+    res_auto = client.post('/api/ai/chat/message', json={'model': 'MiniMax-M2.5'})
+    assert res_auto.status_code == 200
+    assert res_auto.json['channel'] == 'minimax'
+    assert res_auto.json['model'] == 'MiniMax-M2.5'

@@ -29,11 +29,14 @@ def validate_request(data):
     except InvalidOperation:
         raise ValueError('researchTask.invalid') from None
     model, reasoning = data.get('model'), data.get('reasoning_choice')
-    if model is not None and (not isinstance(model, str) or len(model) > 200):
+    channel_id = data.get('channel_id') or data.get('channelId')
+    if model is not None and (not isinstance(model, str) or len(model) > 265):
+        raise ValueError('researchTask.invalid')
+    if channel_id is not None and (not isinstance(channel_id, str) or len(channel_id) > 60):
         raise ValueError('researchTask.invalid')
     if reasoning is not None and (not isinstance(reasoning, str) or len(reasoning) > 30):
         raise ValueError('researchTask.invalid')
-    chosen = resolve(model, reasoning=reasoning)
+    chosen = resolve(model, channel_id=channel_id, reasoning=reasoning)
     return {'run_id': run_id, 'goal': goal.strip(), 'validate': data.get('validate', False),
             'budget': str(budget), 'model': chosen['model'], 'channel_id': chosen['channel']['id'],
             'reasoning': reasoning, 'language': str(data.get('language') or 'en-US')[:20]}
