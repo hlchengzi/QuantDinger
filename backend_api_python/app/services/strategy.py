@@ -531,7 +531,7 @@ class StrategyService:
             "sourceId", "name", "initialCapital", "executionMode", "credentialId",
             "leverageEnabled", "leverage", "params", "notificationChannels",
             "notificationTargets", "directionMode", "positionSide", "aiDecisionFilter",
-            "equityTakeProfitPct", "equityStopLossPct",
+            "aiDecisionModel", "equityTakeProfitPct", "equityStopLossPct",
         }
         unsupported = set(payload) - allowed - {"user_id"}
         if unsupported:

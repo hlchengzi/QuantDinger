@@ -21,6 +21,8 @@ _PREFIX_TAGS: list[tuple[str, str]] = [
     ("/api/backtest", "Strategy"),
     ("/api/strategy-evolution", "Strategy"),
     ("/api/market", "Market"),
+    ("/api/alerts", "Market"),
+    ("/api/catalog", "Strategy"),
     ("/api/universes", "Universe"),
     ("/api/factors", "Factor"),
     ("/api/market-modules", "Market"),
@@ -77,6 +79,8 @@ def register_human_blueprints(api: Api) -> None:
     from app.routes.copilot_research import blp as copilot_research_blp
     from app.routes.indicator import indicator_blp
     from app.routes.indicator_signal_alerts import indicator_signal_alerts_blp
+    from app.routes.alert_monitor import alert_monitor_blp
+    from app.routes.strategy_catalog import strategy_catalog_blp
     from app.routes.strategy import strategy_blp
     from app.routes.credentials import credentials_blp
     from app.routes.dashboard import dashboard_blp
@@ -107,6 +111,8 @@ def register_human_blueprints(api: Api) -> None:
         (copilot_research_blp, "/api/ai"),
         (indicator_blp, "/api/indicator"),
         (indicator_signal_alerts_blp, "/api/indicator"),
+        (alert_monitor_blp, "/api/alerts"),
+        (strategy_catalog_blp, "/api/catalog"),
         (strategy_blp, "/api"),
         (credentials_blp, "/api/credentials"),
         (dashboard_blp, "/api/dashboard"),

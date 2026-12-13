@@ -492,10 +492,14 @@ class USStockDataSource(BaseDataSource):
         limit: int,
         before_time: Optional[int] = None,
         after_time: Optional[int] = None,
+        include_prepost: bool = False,
+        session: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
-        """获取美股K线数据"""
+        """获取美股K线数据（支持盘前/盘中/盘后/夜盘扩展时段）"""
         klines = []
         timeframe = self._normalize_timeframe(timeframe)
+        normalized_session = str(session or "").strip().lower()
+        effective_prepost = bool(include_prepost or normalized_session in {"all", "pre", "post", "overnight", "extended"})
         
         try:
             interval = self.INTERVAL_MAP.get(timeframe, '1d')
@@ -515,8 +519,11 @@ class USStockDataSource(BaseDataSource):
                 start_date = floor
             
             
-            yahoo_limit = 0 if merge_factor > 1 else effective_limit
-            klines = self._fetch_yahoo_chart(symbol, interval, start_date, end_date, yahoo_limit)
+            yahoo_limit = 0 if (merge_factor > 1 or normalized_session in {"pre", "regular", "post", "overnight"}) else effective_limit
+            klines = self._fetch_yahoo_chart(
+                symbol, interval, start_date, end_date, yahoo_limit,
+                include_prepost=effective_prepost,
+            )
             if klines and merge_factor > 1:
                 klines = self._merge_complete_minute_buckets(klines, merge_factor)
             if not klines:
@@ -535,7 +542,7 @@ class USStockDataSource(BaseDataSource):
                         klines = resample_equity_klines(klines, "USStock", 86400, 604800)
             df = None
             if not klines:
-                df = self._fetch_yfinance(symbol, interval, start_date, end_date)
+                df = self._fetch_yfinance(symbol, interval, start_date, end_date, prepost=effective_prepost)
             
             if not klines and (df is None or df.empty):
                 if self.finnhub_client and timeframe == '1D':
@@ -553,6 +560,11 @@ class USStockDataSource(BaseDataSource):
                 klines = self._convert_dataframe(df, conversion_limit)
                 if merge_factor > 1:
                     klines = self._merge_complete_minute_buckets(klines, merge_factor)
+
+            if klines and normalized_session in {"pre", "regular", "post", "overnight"} and interval in self.INTRADAY_INTERVALS:
+                filtered_session = self._filter_bars_by_us_session(klines, normalized_session)
+                if filtered_session:
+                    klines = filtered_session
             
             klines = self.filter_and_limit(
                 klines,
@@ -780,6 +792,7 @@ class USStockDataSource(BaseDataSource):
         start_date: datetime,
         end_date: datetime,
         limit: int,
+        include_prepost: bool = False,
     ) -> List[Dict[str, Any]]:
         chunk_days = int(self.YAHOO_CHUNK_DAYS.get(interval, 0) or 0)
         if chunk_days and end_date - start_date > timedelta(days=chunk_days):
@@ -792,13 +805,16 @@ class USStockDataSource(BaseDataSource):
                     interval,
                     chunk_start,
                     chunk_end,
+                    include_prepost=include_prepost,
                 )
                 for row in rows:
                     merged[int(row["time"])] = row
                 chunk_start = chunk_end
             bars = [merged[key] for key in sorted(merged)]
             return bars[-limit:] if limit and len(bars) > limit else bars
-        bars = self._fetch_yahoo_chart_once(symbol, interval, start_date, end_date)
+        bars = self._fetch_yahoo_chart_once(
+            symbol, interval, start_date, end_date, include_prepost=include_prepost
+        )
         return bars[-limit:] if limit and len(bars) > limit else bars
 
     def _fetch_yahoo_chart_once(
@@ -807,6 +823,7 @@ class USStockDataSource(BaseDataSource):
         interval: str,
         start_date: datetime,
         end_date: datetime,
+        include_prepost: bool = False,
     ) -> List[Dict[str, Any]]:
         try:
             request_end = (
@@ -820,7 +837,7 @@ class USStockDataSource(BaseDataSource):
                     "period1": int(start_date.timestamp()),
                     "period2": int(request_end.timestamp()),
                     "interval": interval,
-                    "includePrePost": "false",
+                    "includePrePost": "true" if include_prepost else "false",
                     "events": "history",
                 },
                 timeout=10,
@@ -864,7 +881,172 @@ class USStockDataSource(BaseDataSource):
             logger.debug(f"Yahoo chart kline failed for {symbol}: {e}")
             return []
     
-    def _fetch_yfinance(self, symbol: str, interval: str, start_date: datetime, end_date: datetime):
+    @staticmethod
+    def _classify_us_session(ts: int) -> str:
+        from zoneinfo import ZoneInfo
+        dt_et = datetime.fromtimestamp(int(ts), tz=ZoneInfo("America/New_York"))
+        minutes = dt_et.hour * 60 + dt_et.minute
+        if 4 * 60 <= minutes < 9 * 60 + 30:
+            return "pre"
+        if 9 * 60 + 30 <= minutes < 16 * 60:
+            return "regular"
+        if 16 * 60 <= minutes < 20 * 60:
+            return "post"
+        return "overnight"
+
+    def _filter_bars_by_us_session(self, bars: List[Dict[str, Any]], session: str) -> List[Dict[str, Any]]:
+        return [bar for bar in bars if self._classify_us_session(int(bar["time"])) == session]
+
+    def get_us_session_quote(self, symbol: str) -> Dict[str, Any]:
+        """Return Tonghuashun-style US session quote (pre/regular/post/overnight + OHLCV stats)."""
+        from zoneinfo import ZoneInfo
+        sym = (symbol or "").strip().upper()
+        tz_et = ZoneInfo("America/New_York")
+        tz_bjt = ZoneInfo("Asia/Shanghai")
+        now_et = datetime.now(tz=tz_et)
+        now_bjt = now_et.astimezone(tz_bjt)
+        weekday = now_et.weekday()
+        minutes = now_et.hour * 60 + now_et.minute
+
+        if weekday == 5 or (weekday == 6 and minutes < 20 * 60) or (weekday == 4 and minutes >= 20 * 60):
+            current_session = "closed"
+        elif 4 * 60 <= minutes < 9 * 60 + 30:
+            current_session = "pre"
+        elif 9 * 60 + 30 <= minutes < 16 * 60:
+            current_session = "regular"
+        elif 16 * 60 <= minutes < 20 * 60:
+            current_session = "post"
+        else:
+            current_session = "overnight"
+
+        base_resp: Dict[str, Any] = {
+            "symbol": sym,
+            "name": sym,
+            "exchange": "US",
+            "currency": "USD",
+            "currentSession": current_session,
+            "etTime": now_et.strftime("%Y-%m-%d %H:%M %Z"),
+            "bjtTime": now_bjt.strftime("%Y-%m-%d %H:%M"),
+            "regular": {},
+            "pre": {"available": False},
+            "post": {"available": False},
+            "overnight": {"available": False, "hasBars": False},
+        }
+        try:
+            resp = requests.get(
+                f"https://query1.finance.yahoo.com/v8/finance/chart/{self._yahoo_symbol(sym)}",
+                params={"range": "1d", "interval": "1m", "includePrePost": "true"},
+                timeout=8,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            result = ((payload.get("chart") or {}).get("result") or [None])[0]
+            if not result:
+                return base_resp
+
+            meta = result.get("meta") or {}
+            timestamps = result.get("timestamp") or []
+            quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+            opens = quote.get("open") or []
+            highs = quote.get("high") or []
+            lows = quote.get("low") or []
+            closes = quote.get("close") or []
+            volumes = quote.get("volume") or []
+
+            prev_close = float(meta.get("chartPreviousClose") or meta.get("previousClose") or 0.0)
+            reg_price = float(meta.get("regularMarketPrice") or 0.0)
+            reg_high = float(meta.get("regularMarketDayHigh") or 0.0)
+            reg_low = float(meta.get("regularMarketDayLow") or 0.0)
+            reg_vol = float(meta.get("regularMarketVolume") or 0.0)
+
+            buckets: Dict[str, List[Dict[str, float]]] = {"pre": [], "regular": [], "post": [], "overnight": []}
+            for idx, ts in enumerate(timestamps):
+                c = closes[idx] if idx < len(closes) else None
+                if c is None:
+                    continue
+                o = opens[idx] if idx < len(opens) and opens[idx] is not None else c
+                h = highs[idx] if idx < len(highs) and highs[idx] is not None else c
+                l = lows[idx] if idx < len(lows) and lows[idx] is not None else c
+                v = volumes[idx] if idx < len(volumes) and volumes[idx] is not None else 0.0
+                sess = self._classify_us_session(int(ts))
+                buckets[sess].append({"t": int(ts), "o": float(o), "h": float(h), "l": float(l), "c": float(c), "v": float(v)})
+
+            reg_bars = buckets["regular"]
+            reg_open = reg_bars[0]["o"] if reg_bars else float(meta.get("regularMarketOpen") or reg_price)
+            if not reg_price and reg_bars:
+                reg_price = reg_bars[-1]["c"]
+            if not reg_high and reg_bars:
+                reg_high = max(b["h"] for b in reg_bars)
+            if not reg_low and reg_bars:
+                reg_low = min(b["l"] for b in reg_bars)
+            reg_change = reg_price - prev_close if (reg_price and prev_close) else 0.0
+            reg_pct = (reg_change / prev_close * 100.0) if prev_close else float(meta.get("regularMarketChangePercent") or 0.0)
+            amplitude = ((reg_high - reg_low) / prev_close * 100.0) if (prev_close and reg_high and reg_low) else 0.0
+
+            def _summarize_session(bars_list: List[Dict[str, float]], ref_price: float) -> Dict[str, Any]:
+                if not bars_list:
+                    return {"available": False}
+                last_c = bars_list[-1]["c"]
+                chg = last_c - ref_price if ref_price else 0.0
+                pct = (chg / ref_price * 100.0) if ref_price else 0.0
+                return {
+                    "available": True,
+                    "price": round(last_c, 4),
+                    "change": round(chg, 4),
+                    "changePercent": round(pct, 2),
+                    "high": round(max(b["h"] for b in bars_list), 4),
+                    "low": round(min(b["l"] for b in bars_list), 4),
+                    "volume": round(sum(b["v"] for b in bars_list), 2),
+                    "barCount": len(bars_list),
+                }
+
+            pre_summary = _summarize_session(buckets["pre"], prev_close or reg_price)
+            post_summary = _summarize_session(buckets["post"], reg_price or prev_close)
+            overnight_summary = _summarize_session(buckets["overnight"], reg_price or prev_close)
+            overnight_summary["hasBars"] = bool(buckets["overnight"])
+
+            fullday_price = meta.get("fulldayPrice")
+            if not overnight_summary["available"] and fullday_price is not None:
+                fd_p = float(fullday_price)
+                ref = reg_price or prev_close
+                fd_chg = fd_p - ref if ref else float(meta.get("fulldayChange") or 0.0)
+                fd_pct = (fd_chg / ref * 100.0) if ref else float(meta.get("fulldayChangePercent") or 0.0)
+                overnight_summary = {
+                    "available": True,
+                    "hasBars": False,
+                    "price": round(fd_p, 4),
+                    "change": round(fd_chg, 4),
+                    "changePercent": round(fd_pct, 2),
+                }
+
+            base_resp.update({
+                "name": str(meta.get("shortName") or meta.get("longName") or sym),
+                "exchange": str(meta.get("fullExchangeName") or meta.get("exchangeName") or "US"),
+                "currency": str(meta.get("currency") or "USD"),
+                "hasPrePost": bool(meta.get("hasPrePostMarketData")),
+                "regular": {
+                    "price": round(reg_price, 4),
+                    "change": round(reg_change, 4),
+                    "changePercent": round(reg_pct, 2),
+                    "open": round(reg_open, 4),
+                    "high": round(reg_high, 4),
+                    "low": round(reg_low, 4),
+                    "previousClose": round(prev_close, 4),
+                    "volume": round(reg_vol, 2),
+                    "amplitude": round(amplitude, 2),
+                    "week52High": float(meta.get("fiftyTwoWeekHigh") or 0.0),
+                    "week52Low": float(meta.get("fiftyTwoWeekLow") or 0.0),
+                },
+                "pre": pre_summary,
+                "post": post_summary,
+                "overnight": overnight_summary,
+            })
+        except Exception as exc:
+            logger.debug(f"get_us_session_quote failed for {sym}: {exc}")
+        return base_resp
+
+    def _fetch_yfinance(self, symbol: str, interval: str, start_date: datetime, end_date: datetime, prepost: bool = False):
         """使用 yfinance 获取数据"""
         try:
             ticker = yf.Ticker(self._yahoo_symbol(symbol))
@@ -879,7 +1061,8 @@ class USStockDataSource(BaseDataSource):
             df = ticker.history(
                 start=start_arg,
                 end=end_arg,
-                interval=interval
+                interval=interval,
+                prepost=prepost,
             )
             return df
         except Exception as e:

@@ -431,6 +431,29 @@ def get_price():
         }), 500
 
 
+@market_blp.route('/us-session-quote', methods=['GET'])
+def get_us_session_quote():
+    """Return Tonghuashun-style US session quote (pre/regular/post/overnight)."""
+    symbol = (request.args.get('symbol') or '').strip().upper()
+    if not symbol:
+        return jsonify({'code': 0, 'msg': 'symbol is required', 'data': None}), 400
+    try:
+        from app.data_sources.us_stock import USStockDataSource
+        data = guarded_cached(
+            cache_key('us_session_quote_v1', symbol),
+            lambda: USStockDataSource().get_us_session_quote(symbol),
+            ttl_sec=10,
+            stale_ttl_sec=60,
+            timeout_sec=8,
+            namespace='market_price',
+            max_concurrent=12,
+        )
+        return jsonify({'code': 1, 'msg': 'success', 'data': data})
+    except Exception as e:
+        logger.error(f"Failed to fetch US session quote for {symbol}: {e}")
+        return jsonify({'code': 0, 'msg': str(e), 'data': None}), 500
+
+
 # openapi-compat: legacy import name
 market_bp = market_blp
 

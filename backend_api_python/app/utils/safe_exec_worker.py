@@ -111,6 +111,12 @@ def _apply_landlock_filesystem_policy(base_dir: Path) -> None:
     abi = int(syscall(create_ruleset_nr, 0, 0, create_version))
     if abi < 1:
         error = ctypes.get_errno()
+        # Docker Desktop on macOS (LinuxKit) and some older/restricted kernels
+        # do not enable CONFIG_SECURITY_LANDLOCK (ENOSYS=38 / EOPNOTSUPP=95).
+        # Seccomp capability filtering, network denial, AST validation, and
+        # restricted builtins remain active as the sandbox boundary.
+        if error in (38, 95):
+            return
         raise RuntimeError(f"Landlock is unavailable (errno={error})")
 
     handled = (

@@ -32,6 +32,8 @@ class KlineService:
         exchange_id: Optional[str] = None,
         market_type: Optional[str] = None,
         instrument_id: Optional[str] = None,
+        include_prepost: bool = False,
+        session: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         获取K线数据
@@ -59,9 +61,10 @@ class KlineService:
         ex_key = (exchange_id or "").strip().lower()
         effective_ex_key = ex_key or str(CryptoPublicConfig.DEFAULT_EXCHANGE or "").strip().lower()
         mt_key = (market_type or "").strip().lower()
+        ext_key = f"{'ext' if include_prepost else ''}:{str(session or '').strip().lower()}"
         if not before_time:
             native_key = (instrument_id or "").strip()
-            cache_key = f"kline:{normalized_market}:{ex_key}:{mt_key}:{native_key}:{symbol}:{timeframe}:{limit}"
+            cache_key = f"kline:{normalized_market}:{ex_key}:{mt_key}:{native_key}:{symbol}:{timeframe}:{limit}:{ext_key}"
             latest_key = (
                 f"kline:latest:{normalized_market}:{ex_key}:{mt_key}:{native_key}:"
                 f"{symbol}:{timeframe}"
@@ -141,6 +144,8 @@ class KlineService:
                 before_time=before_time,
                 exchange_id=exchange_id,
                 market_type=market_type,
+                include_prepost=include_prepost,
+                session=session,
             )
         
         if klines and not before_time:

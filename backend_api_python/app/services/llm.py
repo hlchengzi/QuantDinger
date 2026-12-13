@@ -310,23 +310,27 @@ class LLMService:
 
     def get_max_tokens(self) -> int:
         """Get the shared maximum output-token budget for every LLM provider."""
+        # Cap per-request completion max_tokens to a safe ceiling accepted by
+        # OpenAI / DeepSeek / MiniMax / Gemini endpoints even if a catalog entry
+        # stores the full context window in max_output.
+        safe_ceiling = max(1024, int(os.getenv("LLM_MAX_TOKENS_CEILING", "32768") or "32768"))
         channel = selected_channel()
         if channel:
             model_id = requested_model() or channel['default_model']
             model = next((m for m in channel.get('models', []) if m['id'] == model_id), {})
             if model.get('max_output'):
-                return output_limit(int(model['max_output']))
+                return min(safe_ceiling, output_limit(int(model['max_output'])))
         config = load_addon_config()
         configured = config.get('llm', {}).get('max_tokens', DEFAULT_MAX_TOKENS)
         try:
-            return output_limit(max(1, int(configured)))
+            return min(safe_ceiling, output_limit(max(1, int(configured))))
         except (TypeError, ValueError):
             logger.warning(
                 "Invalid LLM_MAX_TOKENS=%r; using %s",
                 configured,
                 DEFAULT_MAX_TOKENS,
             )
-            return DEFAULT_MAX_TOKENS
+            return min(safe_ceiling, DEFAULT_MAX_TOKENS)
 
     def is_configured(self, provider: LLMProvider = None) -> bool:
         """Return whether the provider has enough configuration to make a request."""

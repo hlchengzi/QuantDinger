@@ -859,7 +859,9 @@ def run_strategy_workspace_turn():
     except PermissionError as exc:
         return _error(public_strategy_error(exc), 403)
     except ValueError as exc:
-        return _error("strategyV2.generationInvalid", data={"error": public_strategy_error(exc)})
+        detail = str(exc or "").strip() or public_strategy_error(exc)
+        return _error(f"AI 生成的策略未通过校验：{detail[:260]}", data={"error": detail[:500]})
     except Exception as exc:
         logger.warning("strategy AI workspace turn failed: %s", exc, exc_info=True)
-        return _error("strategyV2.generationInvalid", data={"error": public_strategy_error(exc)})
+        detail = str(exc or "").strip() or public_strategy_error(exc)
+        return _error(f"AI 策略生成失败：{detail[:260]}", data={"error": detail[:500]})

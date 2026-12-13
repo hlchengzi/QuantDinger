@@ -88,6 +88,11 @@ def get_kline():
         exchange_id = (request.args.get('exchange_id') or request.args.get('exchangeId') or '').strip() or None
         market_type = (request.args.get('market_type') or request.args.get('marketType') or '').strip() or None
         instrument_id = (request.args.get('instrument_id') or request.args.get('instrumentId') or '').strip()
+        extended_hours_raw = (request.args.get('extended_hours') or request.args.get('includePrePost') or '').strip().lower()
+        include_prepost = extended_hours_raw in {'1', 'true', 'yes', 'on'}
+        us_session = (request.args.get('session') or '').strip().lower() or None
+        if us_session not in {None, 'all', 'pre', 'regular', 'post', 'overnight', 'extended'}:
+            us_session = None
         if not symbol:
             return jsonify({
                 'code': 0,
@@ -124,6 +129,7 @@ def get_kline():
             cache_key(
                 "indicator_kline_history_v2", market, symbol, timeframe, limit, before_time or "",
                 exchange_id or "", market_type or "", instrument_id,
+                "ext" if include_prepost else "", us_session or "",
             ),
             lambda: kline_service.get_kline(
                 market=market,
@@ -134,6 +140,8 @@ def get_kline():
                 exchange_id=exchange_id,
                 market_type=market_type,
                 instrument_id=instrument_id,
+                include_prepost=include_prepost,
+                session=us_session,
             ),
             ttl_sec=policy['ttl_sec'],
             stale_ttl_sec=policy['stale_ttl_sec'],

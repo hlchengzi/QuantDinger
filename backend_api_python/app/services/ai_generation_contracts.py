@@ -91,6 +91,8 @@ Return Python source only. Do not use markdown fences or explanatory prose.
 
 ## Orders and positions
 - Order-helper signatures are exact: `order(symbol, amount)`, `order_value(symbol, value)`, `order_target(symbol, amount)`, `order_target_value(symbol, value)`, and `order_target_percent(symbol, percent)`.
+- Never pass unsupported keyword arguments such as `stop_loss_percent`, `take_profit_percent`, `stop_loss`, or `take_profit` to `order_target_percent` or other order helpers; implement stop-loss, breakeven-stop, trailing-stop, and staged take-profit explicitly inside `handle_data` by tracking entry price and holding bars on `g` and calling `order_target_percent(symbol, ...)`.
+- `context` only supports `set_universe`, `set_benchmark`, `subscribe`, `set_warmup`, `allow_leverage`, and `set_metadata`; never call `context.set_commission` or `context.set_slippage` (fees and slippage are configured in the backtest panel).
 - These are runtime-bound global helpers. Never pass `context` as their first argument. Optional execution and protection values must be keyword arguments after the two required arguments.
 - `get_position(symbol)` returns a `Position` object. For Crypto swaps, omit `position_side` only in `one_way` mode; pass the matching `position_side="long"` or `position_side="short"` in `long_only`, `short_only`, `both`, or `neutral` modes. Read `position.amount`, `position.avg_cost`, and `position.last_price` directly; never use dictionary membership, subscripting, `.get(...)`, or `getattr(...)` on it.
 - A `Position` has no `.quantity` or `.cost_basis`; use `.amount` and `.avg_cost`.

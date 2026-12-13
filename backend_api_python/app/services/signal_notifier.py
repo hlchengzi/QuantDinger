@@ -488,11 +488,45 @@ class SignalNotifier:
             channels=channels, payload=payload, rendered=rendered,
         )
 
+    def _load_alert_channel_profile(self, strategy_id: Optional[int]) -> Dict[str, Any]:
+        """Load user's saved Feishu/WeCom/WeChat channel profile as fallback targets."""
+        user_id = 1
+        try:
+            with get_db_connection() as db:
+                cur = db.cursor()
+                if strategy_id:
+                    cur.execute(
+                        "SELECT user_id FROM qd_strategies_trading WHERE id = ?",
+                        (int(strategy_id),),
+                    )
+                    srow = cur.fetchone()
+                    if srow:
+                        uid = srow.get("user_id") if isinstance(srow, dict) else srow[0]
+                        if uid:
+                            user_id = int(uid)
+                cur.execute(
+                    "SELECT config_json FROM qd_alert_channel_profiles WHERE user_id = ?",
+                    (int(user_id),),
+                )
+                row = cur.fetchone()
+                cur.close()
+            if row:
+                raw = row.get("config_json") if isinstance(row, dict) else row[0]
+                parsed = _safe_json(raw)
+                if isinstance(parsed, dict):
+                    return parsed
+        except Exception:
+            pass
+        return {}
+
     def _deliver_channels(self, *, strategy_id, symbol, signal_type, cfg, channels, payload, rendered):
         targets = _safe_json(cfg.get("targets") or {})
         title = rendered.get("title") or ""
         message_plain = rendered.get("plain") or ""
         channels = list(dict.fromkeys(str(ch or "").strip().lower() for ch in channels))
+        alert_profile: Optional[Dict[str, Any]] = None
+        if any(ch in {"feishu", "wecom", "wechat_push"} for ch in channels):
+            alert_profile = self._load_alert_channel_profile(strategy_id)
         results: Dict[str, Dict[str, Any]] = {}
         for ch in channels:
             c = (ch or "").strip().lower()
@@ -508,6 +542,37 @@ class SignalNotifier:
                         title=title,
                         message=message_plain,
                         payload=payload,
+                    )
+                elif c == "feishu":
+                    prof = alert_profile or {}
+                    url = str(targets.get("feishu_webhook") or targets.get("feishu") or prof.get("feishu_webhook") or "").strip()
+                    sec = str(targets.get("feishu_secret") or prof.get("feishu_secret") or "").strip()
+                    side = str(((payload or {}).get("signal") or {}).get("side") or "").lower()
+                    color = "green" if side in {"long", "buy"} else ("red" if side in {"short", "sell"} else "blue")
+                    ok, err = self.send_feishu(
+                        webhook_url=url,
+                        title=title or f"QuantDinger 策略信号 | {symbol}",
+                        markdown_content=message_plain,
+                        secret=sec,
+                        header_color=color,
+                    )
+                elif c == "wecom":
+                    prof = alert_profile or {}
+                    url = str(targets.get("wecom_webhook") or targets.get("wecom") or prof.get("wecom_webhook") or "").strip()
+                    ok, err = self.send_wecom(
+                        webhook_url=url,
+                        title=title or f"QuantDinger 策略信号 | {symbol}",
+                        markdown_content=message_plain,
+                    )
+                elif c == "wechat_push":
+                    prof = alert_profile or {}
+                    provider = str(targets.get("wechat_push_provider") or prof.get("wechat_push_provider") or "serverchan").strip()
+                    token = str(targets.get("wechat_push_token") or prof.get("wechat_push_token") or "").strip()
+                    ok, err = self.send_wechat_push(
+                        provider=provider,
+                        token=token,
+                        title=title or f"QuantDinger 策略信号 | {symbol}",
+                        markdown_content=message_plain,
                     )
                 elif c == "webhook":
                     url = (targets.get("webhook") or "").strip()
@@ -564,6 +629,24 @@ class SignalNotifier:
             results[c] = {"ok": bool(ok), "error": (err or "")}
             if not ok and c in ("webhook", "discord"):
                 logger.info("notify failed: channel=%s strategy_id=%s", c, strategy_id)
+
+        # Always persist strategy notification history (even if browser channel was unchecked)
+        # so users can inspect every strategy signal & Feishu/WeChat delivery result in Alert History.
+        if strategy_id and "browser" not in results and results:
+            try:
+                hist_payload = dict(payload or {})
+                hist_payload["delivery_results"] = results
+                self._notify_browser(
+                    strategy_id=strategy_id,
+                    symbol=symbol,
+                    signal_type=signal_type,
+                    channels=channels,
+                    title=title,
+                    message=message_plain,
+                    payload=hist_payload,
+                )
+            except Exception:
+                pass
 
         return results
 
@@ -1260,5 +1343,192 @@ class SignalNotifier:
             results[c] = {"ok": bool(ok), "error": (err or "")}
 
         return results
+
+    def send_feishu(
+        self,
+        *,
+        webhook_url: str,
+        title: str,
+        markdown_content: str,
+        secret: str = "",
+        header_color: str = "blue",
+    ) -> Tuple[bool, str]:
+        """Send a rich interactive card to a Feishu / Lark custom bot webhook."""
+        url = (webhook_url or "").strip()
+        if not url:
+            return False, "missing_feishu_webhook_url"
+        validated_url, validation_error = _validate_outbound_http_url(
+            url,
+            allowed_hosts=("open.feishu.cn", "open.larksuite.com", "open.feishu.cn."),
+        )
+        if validation_error:
+            # Allow custom enterprise Feishu proxy domains as long as it's a safe public URL
+            validated_url, validation_error = _validate_outbound_http_url(url)
+            if validation_error:
+                return False, validation_error
+
+        color = header_color if header_color in {"blue", "green", "red", "orange", "wathet", "turquoise", "purple"} else "blue"
+        body: Dict[str, Any] = {
+            "msg_type": "interactive",
+            "card": {
+                "config": {"wide_screen_mode": True},
+                "header": {
+                    "template": color,
+                    "title": {"tag": "plain_text", "content": str(title or "QuantDinger 提醒")[:120]},
+                },
+                "elements": [
+                    {
+                        "tag": "div",
+                        "text": {"tag": "lark_md", "content": str(markdown_content or "")[:3800]},
+                    },
+                    {
+                        "tag": "note",
+                        "elements": [
+                            {"tag": "plain_text", "content": "QuantDinger 监控提醒"},
+                        ],
+                    },
+                ],
+            },
+        }
+        sec = (secret or "").strip()
+        if sec:
+            try:
+                ts = str(int(time.time()))
+                body["timestamp"] = ts
+                body["sign"] = _feishu_sign(sec, ts)
+            except Exception:
+                return False, "feishu_sign_failed"
+        try:
+            resp = requests.post(
+                validated_url,
+                json=body,
+                headers={"Content-Type": "application/json", "User-Agent": "QuantDinger/1.0"},
+                timeout=max(self.timeout_sec, 8.0),
+                allow_redirects=False,
+            )
+            if not (200 <= resp.status_code < 300):
+                return False, f"http_{resp.status_code}"
+            try:
+                data = resp.json()
+            except Exception:
+                return True, ""
+            code = data.get("code", data.get("StatusCode", 0))
+            if int(code or 0) != 0:
+                return False, str(data.get("msg") or data.get("StatusMessage") or f"feishu_code_{code}")[:200]
+            return True, ""
+        except requests.exceptions.Timeout:
+            return False, "feishu_timeout"
+        except requests.exceptions.ConnectionError:
+            return False, "feishu_connection_error"
+        except Exception as exc:
+            logger.warning("feishu.send_failed: %s", exc)
+            return False, "feishu_delivery_failed"
+
+    def send_wecom(
+        self,
+        *,
+        webhook_url: str,
+        title: str,
+        markdown_content: str,
+    ) -> Tuple[bool, str]:
+        """Send a markdown alert to a WeCom (企业微信群机器人) webhook."""
+        url = (webhook_url or "").strip()
+        if not url:
+            return False, "missing_wecom_webhook_url"
+        validated_url, validation_error = _validate_outbound_http_url(url)
+        if validation_error:
+            return False, validation_error
+        content = f"## {title}\n{markdown_content}" if title else markdown_content
+        body = {
+            "msgtype": "markdown",
+            "markdown": {"content": str(content or "")[:3800]},
+        }
+        try:
+            resp = requests.post(
+                validated_url,
+                json=body,
+                headers={"Content-Type": "application/json", "User-Agent": "QuantDinger/1.0"},
+                timeout=max(self.timeout_sec, 8.0),
+                allow_redirects=False,
+            )
+            if not (200 <= resp.status_code < 300):
+                return False, f"http_{resp.status_code}"
+            try:
+                data = resp.json()
+            except Exception:
+                return True, ""
+            errcode = int(data.get("errcode", 0) or 0)
+            if errcode != 0:
+                return False, str(data.get("errmsg") or f"wecom_errcode_{errcode}")[:200]
+            return True, ""
+        except requests.exceptions.Timeout:
+            return False, "wecom_timeout"
+        except requests.exceptions.ConnectionError:
+            return False, "wecom_connection_error"
+        except Exception as exc:
+            logger.warning("wecom.send_failed: %s", exc)
+            return False, "wecom_delivery_failed"
+
+    def send_wechat_push(
+        self,
+        *,
+        provider: str,
+        token: str,
+        title: str,
+        markdown_content: str,
+    ) -> Tuple[bool, str]:
+        """Send an alert to personal WeChat via ServerChan (Server酱) or PushPlus."""
+        prov = (provider or "serverchan").strip().lower()
+        key = (token or "").strip()
+        if not key:
+            return False, "missing_wechat_push_token"
+        try:
+            if prov == "pushplus":
+                url = "https://www.pushplus.plus/send"
+                resp = requests.post(
+                    url,
+                    json={
+                        "token": key,
+                        "title": str(title or "QuantDinger 提醒")[:100],
+                        "content": str(markdown_content or "")[:10000],
+                        "template": "markdown",
+                    },
+                    headers={"Content-Type": "application/json"},
+                    timeout=max(self.timeout_sec, 8.0),
+                )
+                if not (200 <= resp.status_code < 300):
+                    return False, f"http_{resp.status_code}"
+                data = resp.json()
+                if int(data.get("code", 0) or 0) != 200:
+                    return False, str(data.get("msg") or f"pushplus_code_{data.get('code')}")[:200]
+                return True, ""
+            else:
+                # ServerChan (Server酱 Turbo / Server酱³)
+                if key.lower().startswith("sctp") and "t" in key[4:]:
+                    uid = key[4:].split("t", 1)[0]
+                    url = f"https://{uid}.push.ft07.com/send/{key}.send"
+                else:
+                    url = f"https://sctapi.ftqq.com/{key}.send"
+                resp = requests.post(
+                    url,
+                    data={
+                        "title": str(title or "QuantDinger 提醒")[:32],
+                        "desp": str(markdown_content or "")[:30000],
+                    },
+                    timeout=max(self.timeout_sec, 8.0),
+                )
+                if not (200 <= resp.status_code < 300):
+                    return False, f"http_{resp.status_code}"
+                data = resp.json()
+                if int(data.get("code", -1)) != 0:
+                    return False, str(data.get("message") or data.get("info") or f"serverchan_code_{data.get('code')}")[:200]
+                return True, ""
+        except requests.exceptions.Timeout:
+            return False, f"{prov}_timeout"
+        except requests.exceptions.ConnectionError:
+            return False, f"{prov}_connection_error"
+        except Exception as exc:
+            logger.warning("wechat_push.send_failed provider=%s: %s", prov, exc)
+            return False, f"{prov}_delivery_failed"
 
 

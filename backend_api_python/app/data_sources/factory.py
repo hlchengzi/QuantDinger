@@ -219,6 +219,8 @@ class DataSourceFactory:
         exchange_id: Optional[str] = None,
         market_type: Optional[str] = None,
         closed_only: bool = False,
+        include_prepost: bool = False,
+        session: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """
         获取K线数据的便捷方法
@@ -246,6 +248,8 @@ class DataSourceFactory:
             exchange_id=exchange_id,
             market_type=market_type,
             closed_only=closed_only,
+            include_prepost=include_prepost,
+            session=session,
         )
         return rows
 
@@ -262,6 +266,8 @@ class DataSourceFactory:
         exchange_id: Optional[str] = None,
         market_type: Optional[str] = None,
         closed_only: bool = False,
+        include_prepost: bool = False,
+        session: Optional[str] = None,
     ) -> tuple[List[Dict[str, Any]], Optional[MarketDataFailure]]:
         """Fetch K-lines and retain a structured provider failure when rows are empty."""
         m = cls.normalize_market(market or "")
@@ -269,7 +275,14 @@ class DataSourceFactory:
             assert_fd_available(f"market-data kline {m}:{symbol}")
             source = cls._resolve_source(m, exchange_id=exchange_id, market_type=market_type)
             from app.data_sources.crypto import CryptoDataSource
-            candle_options = {"closed_only": True} if closed_only and isinstance(source, CryptoDataSource) else {}
+            from app.data_sources.us_stock import USStockDataSource
+            candle_options = {}
+            if closed_only and isinstance(source, CryptoDataSource):
+                candle_options["closed_only"] = True
+            if isinstance(source, USStockDataSource) and (include_prepost or session):
+                candle_options["include_prepost"] = bool(include_prepost)
+                if session:
+                    candle_options["session"] = session
             klines = source.get_kline(symbol, timeframe, limit, before_time, after_time, **candle_options)
 
             if closed_only:
